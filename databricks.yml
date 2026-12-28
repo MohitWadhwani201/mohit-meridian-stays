@@ -1,0 +1,60 @@
+bundle:
+  name: mohit_meridian_stays
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Environment-specific Unity Catalog catalog
+
+  source_catalog:
+    description: Original Marketplace source catalog
+    default: databricks_wanderbricks_dataset_dais_2025
+
+  source_schema:
+    description: Original Marketplace source schema
+    default: wanderbricks
+
+  trainee_number:
+    description: Trainee identification number
+    default: "07"
+
+  environment:
+    description: Deployment environment
+
+  warehouse_id:
+    description: SQL warehouse ID, when required
+
+targets:
+
+  dev:
+    default: true
+    mode: development
+
+    variables:
+      catalog: meridian_t07_dev
+      environment: dev
+
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+  test:
+    mode: development
+
+    variables:
+      catalog: meridian_t07_test
+      environment: test
+
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+  prod:
+    mode: production
+
+    variables:
+      catalog: meridian_t07_prod
+      environment: prod
+
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
