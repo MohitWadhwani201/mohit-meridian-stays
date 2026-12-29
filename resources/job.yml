@@ -11,56 +11,86 @@ resources:
           default: auto
         - name: rows_per_batch
           default: "3000"
-
       environments:
         - environment_key: default
           spec:
             client: "2"
-
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: "UTC"
-        pause_status: PAUSED
+        pause_status: ${var.schedule_pause_status}
 
       tasks:
-        - task_key: governance_setup
-          environment_key: default
-          spark_python_task:
-            python_file: ../src/gov/governance_setup.py
-            parameters:
-              - "{{job.parameters.environment}}"
-
         - task_key: landing_simulator
-          depends_on:
-            - task_key: governance_setup
           notebook_task:
             notebook_path: ../src/landing/02_landing_simulator.ipynb
             base_parameters:
               environment: "{{job.parameters.environment}}"
               batch_number: "{{job.parameters.batch_number}}"
               rows_per_batch: "{{job.parameters.rows_per_batch}}"
-
-        - task_key: generate_property_changes
+        - task_key: initial_pipeline_update
           depends_on:
             - task_key: landing_simulator
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.meridian_lakeflow_pipeline.id}
+            full_refresh: false
+        - task_key: property_change_seq_002
+          depends_on:
+            - task_key: initial_pipeline_update
           notebook_task:
             notebook_path: ../src/bronze/generate_property_changes.ipynb
             base_parameters:
               environment: "{{job.parameters.environment}}"
-
-        - task_key: lakeflow_pipeline
+              change_sequence: "2"
+              property_id: "auto"
+              new_base_price: "3000.0"
+              new_max_guests: "6"
+        - task_key: pipeline_update_seq_002
           depends_on:
-            - task_key: generate_property_changes
+            - task_key: property_change_seq_002
           pipeline_task:
             pipeline_id: ${resources.pipelines.meridian_lakeflow_pipeline.id}
             full_refresh: false
-
+        - task_key: property_change_seq_003
+          depends_on:
+            - task_key: pipeline_update_seq_002
+          notebook_task:
+            notebook_path: ../src/bronze/generate_property_changes.ipynb
+            base_parameters:
+              environment: "{{job.parameters.environment}}"
+              change_sequence: "3"
+              property_id: "auto"
+              new_base_price: "3500.0"
+              new_max_guests: "8"
+        - task_key: pipeline_update_seq_003
+          depends_on:
+            - task_key: property_change_seq_003
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.meridian_lakeflow_pipeline.id}
+            full_refresh: false
+        - task_key: visual_data_prep
+          depends_on:
+            - task_key: pipeline_update_seq_003
+          notebook_task:
+            notebook_path: ../src/gold/04_vdp_revenue_property_type_month.ipynb
+            base_parameters:
+              environment: "{{job.parameters.environment}}"
+              top_destination_count: "10"
+        - task_key: governance_setup
+          depends_on:
+            - task_key: visual_data_prep
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gov/governance_setup.py
+            parameters:
+              - "{{job.parameters.environment}}"
         - task_key: metric_view
           depends_on:
-            - task_key: lakeflow_pipeline
+            - task_key: governance_setup
           notebook_task:
             notebook_path: ../src/gold/02_gold_metric_view.ipynb
-
+            base_parameters:
+              environment: "{{job.parameters.environment}}"
         - task_key: quality_gate
           depends_on:
             - task_key: metric_view

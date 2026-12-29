@@ -26,6 +26,9 @@ variables:
   warehouse_id:
     description: SQL warehouse ID, when required
     default: ""
+  schedule_pause_status:
+    description: PAUSED for dev/test, UNPAUSED only when explicitly enabled for prod
+    default: PAUSED
 
 targets:
 
@@ -36,6 +39,7 @@ targets:
     variables:
       catalog: meridian_t12_dev
       environment: dev
+      schedule_pause_status: PAUSED
 
     workspace:
       root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}
@@ -46,6 +50,7 @@ targets:
     variables:
       catalog: meridian_t12_test
       environment: test
+      schedule_pause_status: PAUSED
 
     workspace:
       root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}
@@ -56,6 +61,7 @@ targets:
     variables:
       catalog: meridian_t12_prod
       environment: prod
+      schedule_pause_status: PAUSED
 
     workspace:
       root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}

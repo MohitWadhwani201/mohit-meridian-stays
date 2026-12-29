@@ -1,39 +1,43 @@
-# Lakeflow Designer — Visual Data Prep Specification
+# Lakeflow Designer — Package 12 Visual Data Prep
 
-> **Status:** Manual UI step required. Lakeflow Designer Visual Data Prep workflows are created in the Databricks UI and cannot be fully provisioned via DAB YAML alone.
+**Analyst question:** Revenue by property type and month for top destinations.
 
-## Analyst Question
-"For a given minimum stay duration (`min_nights` parameter), which cities generate the highest non-cancelled booking value and average guests per booking?"
+**Input:** Silver only — `silver.bookings`, `silver.properties_scd2` (current version for this prep), and `silver.cities`.
 
-## Target Output Table
-`<catalog>.gold.vdp_city_booking_summary`
+**Parameter:** `top_destination_count` (integer, default 10).
 
-## Recommended Visual Operators (4+ distinct operator types)
-1. **Input**: `${catalog}.gold.fct_bookings` and `${catalog}.gold.dim_city`
-2. **Filter** (using parameter `min_nights`, default `1`): `is_cancelled = 0 AND stay_nights >= :min_nights`
-3. **Join** (Left): `fct_bookings.city_id = dim_city.city_id`
-4. **Aggregate**: Group by `city_id`, `city`, `country`:
-   - `SUM(total_amount)` as `total_revenue`
-   - `COUNT(DISTINCT booking_id)` as `completed_bookings`
-   - `AVG(guests_count)` as `avg_guests`
-5. **Sort**: `total_revenue DESC`
-6. **Output**: Write to `${catalog}.gold.vdp_city_booking_summary`
+**Operators (at least four distinct types):**
+1. Input: Silver bookings, properties and cities.
+2. Filter: valid bookings with positive stay duration; exclude cancelled bookings for revenue ranking (documented business choice).
+3. Join: booking → property → city using property_id and city_id.
+4. Derive columns: booking_month = first day of month; revenue = total_amount.
+5. Aggregate: group by country, city, property_type, booking_month; calculate gross_booking_value and booking_count.
+6. Rank/Sort: rank destinations by total gross booking value; keep top N using `top_destination_count`.
+7. Output: `gold.vdp_revenue_property_type_month`.
 
-## Equivalent SQL Reference
+**Important:** The current `.designer.ipynb` export format is managed by Lakeflow Designer. Keep one canonical dev canvas file. Reopen it in Designer, change inputs to Silver, recreate the operators above, set the parameter, and publish the output. Do not hand-edit undocumented canvas internals and claim the canvas is deployed.
+
+Reference SQL (for validating the canvas output):
+
 ```sql
-CREATE OR REPLACE TABLE ${catalog}.gold.vdp_city_booking_summary AS
-SELECT
-  c.city_id,
-  c.city,
-  c.country,
-  COUNT(DISTINCT b.booking_id) AS completed_bookings,
-  SUM(b.total_amount) AS total_revenue,
-  SUM(b.guests_count) / NULLIF(COUNT(b.guests_count), 0) AS avg_guests
-FROM ${catalog}.gold.fct_bookings b
-LEFT JOIN ${catalog}.gold.dim_city c
-  ON b.city_id = c.city_id
-WHERE b.is_cancelled = 0
-  AND b.stay_nights >= 1
-GROUP BY c.city_id, c.city, c.country
-ORDER BY total_revenue DESC;
+WITH current_properties AS (
+  SELECT * FROM ${catalog}.silver.properties_scd2 WHERE __END_AT IS NULL
+), base AS (
+  SELECT c.country, c.city, p.property_type,
+         date_trunc('MONTH', b.created_at) AS booking_month,
+         b.booking_id, b.total_amount
+  FROM ${catalog}.silver.bookings b
+  JOIN current_properties p ON b.property_id = p.property_id
+  JOIN ${catalog}.silver.cities c ON p.city_id = c.city_id
+  WHERE lower(coalesce(b.status,'')) <> 'cancelled'
+    AND b.check_out > b.check_in
+), ranked AS (
+  SELECT country, city, property_type, booking_month,
+         SUM(total_amount) AS gross_booking_value,
+         COUNT(DISTINCT booking_id) AS booking_count,
+         DENSE_RANK() OVER (ORDER BY SUM(total_amount) DESC) AS destination_rank
+  FROM base
+  GROUP BY country, city, property_type, booking_month
+)
+SELECT * FROM ranked WHERE destination_rank <= :top_destination_count;
 ```

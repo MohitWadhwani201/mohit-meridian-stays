@@ -55,7 +55,7 @@ def run_quality_gate(spark: SparkSession, environment: str | None = None):
         checks.append((name, table, int(value), expected, bool(passed), severity, now_ts))
 
     # 1. Gold tables non-empty
-    for t in ("fct_bookings", "dim_property", "dim_city"):
+    for t in ("fct_bookings", "fct_payments", "fct_booking_nights", "dim_property", "dim_city"):
         full = f"{catalog}.gold.{t}"
         cnt = spark.table(full).count()
         add_check("non_empty", full, cnt, "> 0", cnt > 0)
@@ -63,6 +63,7 @@ def run_quality_gate(spark: SparkSession, environment: str | None = None):
     # 2. Unique business keys
     for t, pk in (
         (f"{catalog}.gold.fct_bookings", "booking_id"),
+        (f"{catalog}.gold.fct_payments", "payment_id"),
         (f"{catalog}.gold.dim_property", "property_id"),
         (f"{catalog}.gold.dim_city", "city_id"),
     ):
@@ -93,7 +94,17 @@ def run_quality_gate(spark: SparkSession, environment: str | None = None):
         diff == 0,
     )
 
-    # 5. Properties SCD Type 2 current-version check
+    # 5. Payment Bronze -> Silver + quarantine reconciliation.
+    if spark.catalog.tableExists(f"{catalog}.bronze.payments"):
+        pb = spark.table(f"{catalog}.bronze.payments").count()
+        ps = spark.table(f"{catalog}.silver.payments").count()
+        pq = (spark.table(f"{catalog}.ops.silver_quarantine")
+              .filter(F.col("_source_table") == "payments").count())
+        pdiff = abs(pb - (ps + pq))
+        add_check("payments_bronze_silver_quarantine_reconcile", f"{catalog}.silver.payments", pdiff,
+                  "bronze == silver + quarantine", pdiff == 0)
+
+    # 6. Properties SCD Type 2 current-version check
     scd2 = spark.table(f"{catalog}.silver.properties_scd2")
     invalid_current = (
         scd2.groupBy("property_id")

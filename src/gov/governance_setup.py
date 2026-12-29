@@ -1,119 +1,106 @@
-"""Unity Catalog governance setup for Project Meridian.
-
-Creates:
-  - ``gov.city_entitlements`` entitlement mapping table (no hardcoded users in RLS)
-  - ``gov.fn_filter_city`` row-level filter function backed by ``gov.city_entitlements``
-  - ``gov.fn_mask_email`` and ``gov.fn_mask_phone`` column-masking functions
-  - Baseline governed tags documentation comments on Gold/Silver objects
-
-Note: Column masking and row filters are applied idempotently once target
-tables exist. Consumers should be granted SELECT on Gold only.
+"""Package 12 Unity Catalog governance setup.
+Run after the Lakeflow pipeline creates Gold objects. Group creation is an account/workspace UI prerequisite.
 """
-
 import sys
 from pathlib import Path
-
 from pyspark.sql import SparkSession
-
-for _parent in [Path.cwd(), *Path.cwd().parents]:
-    if (_parent / "config" / "config.py").exists():
-        if str(_parent) not in sys.path:
-            sys.path.insert(0, str(_parent))
+for _p in [Path.cwd(), *Path.cwd().parents]:
+    if (_p / "config" / "config.py").exists():
+        if str(_p) not in sys.path: sys.path.insert(0, str(_p))
         break
-
 from config.config import get_config
-
 
 def setup_governance(spark: SparkSession, environment: str | None = None):
     cfg = get_config(spark=spark, environment=environment)
-    catalog = cfg.catalog
-    gov = f"{catalog}.{cfg.gov_schema}"
-    gold = f"{catalog}.{cfg.gold_schema}"
-    silver = f"{catalog}.{cfg.silver_schema}"
+    cat, gov, gold = cfg.catalog, f"{cfg.catalog}.gov", f"{cfg.catalog}.gold"
+    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {gov}")
+    spark.sql(f"""CREATE TABLE IF NOT EXISTS {gov}.geo_entitlements (
+        principal STRING NOT NULL COMMENT 'Account user or group principal',
+        country STRING COMMENT 'Country entitlement; grants all cities in country when city_id is null',
+        city_id BIGINT COMMENT 'Optional city-level restriction',
+        access_level STRING NOT NULL COMMENT 'ADMIN, COUNTRY, or CITY',
+        updated_at TIMESTAMP)
+        USING DELTA COMMENT 'Hierarchical country-to-city row entitlements.'""")
+    spark.sql(f"""CREATE TABLE IF NOT EXISTS {gov}.pii_entitlements (
+        principal STRING NOT NULL, entitlement_type STRING NOT NULL,
+        updated_at TIMESTAMP) USING DELTA COMMENT 'Separate guest, host and finance unmask entitlements.'""")
 
-    spark.sql(f"CREATE SCHEMA IF NOT EXISTS `{catalog}`.`{cfg.gov_schema}`")
+    spark.sql(f"""CREATE OR REPLACE FUNCTION {gov}.fn_filter_geo(p_country STRING, p_city_id BIGINT)
+    RETURNS BOOLEAN
+    RETURN IS_ACCOUNT_GROUP_MEMBER('t12_admins') OR EXISTS (
+      SELECT 1 FROM {gov}.geo_entitlements e
+      WHERE e.principal = CURRENT_USER()
+        AND (e.access_level = 'ADMIN'
+          OR (e.country = p_country AND e.city_id IS NULL)
+          OR (e.country = p_country AND e.city_id = p_city_id))
+    )""")
 
-    # 1. Entitlement mapping table (no hardcoded users in row filter)
-    spark.sql(
-        f"""
-        CREATE TABLE IF NOT EXISTS {gov}.city_entitlements (
-            principal STRING COMMENT 'User email or group name.',
-            city_id LONG COMMENT 'City identifier the principal is allowed to access.',
-            role_name STRING COMMENT 'Business role (e.g., admin, regional_analyst).',
-            updated_at TIMESTAMP
-        ) USING DELTA
-        COMMENT 'Entitlement mapping table backing row-level security on city_id.'
-        """
-    )
+    def entitlement(ent_type):
+        return f"EXISTS (SELECT 1 FROM {gov}.pii_entitlements e WHERE e.principal=CURRENT_USER() AND e.entitlement_type='{ent_type}')"
+    mask_defs = {
+      'fn_mask_guest_email': ('STRING','STRING', f"CASE WHEN IS_ACCOUNT_GROUP_MEMBER('t12_guest_pii_readers') OR {entitlement('GUEST_PII')} THEN val ELSE CASE WHEN val IS NULL THEN NULL ELSE CONCAT('***@', ELEMENT_AT(SPLIT(val,'@'),-1)) END END"),
+      'fn_mask_guest_name': ('STRING','STRING', f"CASE WHEN IS_ACCOUNT_GROUP_MEMBER('t12_guest_pii_readers') OR {entitlement('GUEST_PII')} THEN val ELSE CASE WHEN val IS NULL THEN NULL ELSE CONCAT(LEFT(val,1),'***') END END"),
+      'fn_mask_host_email': ('STRING','STRING', f"CASE WHEN IS_ACCOUNT_GROUP_MEMBER('t12_host_pii_readers') OR {entitlement('HOST_PII')} THEN val ELSE CASE WHEN val IS NULL THEN NULL ELSE CONCAT('***@', ELEMENT_AT(SPLIT(val,'@'),-1)) END END"),
+      'fn_mask_host_name': ('STRING','STRING', f"CASE WHEN IS_ACCOUNT_GROUP_MEMBER('t12_host_pii_readers') OR {entitlement('HOST_PII')} THEN val ELSE CASE WHEN val IS NULL THEN NULL ELSE CONCAT(LEFT(val,1),'***') END END"),
+      'fn_mask_payment_amount': ('DOUBLE','DOUBLE', f"CASE WHEN IS_ACCOUNT_GROUP_MEMBER('t12_finance_readers') OR {entitlement('FINANCIAL')} THEN val ELSE NULL END"),
+    }
+    for fn,(arg,ret,expr) in mask_defs.items():
+        spark.sql(f"CREATE OR REPLACE FUNCTION {gov}.{fn}(val {arg}) RETURNS {ret} RETURN {expr}")
 
-    # 2. Row-level filter function on city_id
-    spark.sql(
-        f"""
-        CREATE OR REPLACE FUNCTION {gov}.fn_filter_city(p_city_id LONG)
-        RETURNS BOOLEAN
-        RETURN (
-            IS_ACCOUNT_GROUP_MEMBER('account users')
-            AND EXISTS (
-                SELECT 1
-                FROM {gov}.city_entitlements e
-                WHERE e.principal = CURRENT_USER()
-                  AND (e.role_name = 'admin' OR e.city_id = p_city_id)
-            )
-        )
-        """
-    )
+    # Attach hierarchical row filter to each Gold object exposing country and city_id.
+    row_filter_targets = ['fct_bookings','fct_payments','fct_booking_nights','dim_property','dim_city']
+    for name in row_filter_targets:
+        full=f"{gold}.{name}"
+        if spark.catalog.tableExists(full):
+            spark.sql(f"ALTER MATERIALIZED VIEW {full} SET ROW FILTER {gov}.fn_filter_geo ON (country, city_id)")
 
-    # 3. Column-level masking functions for sensitive PII (email, phone)
-    spark.sql(
-        f"""
-        CREATE OR REPLACE FUNCTION {gov}.fn_mask_email(val STRING)
-        RETURNS STRING
-        RETURN CASE
-            WHEN val IS NULL THEN NULL
-            WHEN IS_ACCOUNT_GROUP_MEMBER('meridian_pii_readers') THEN val
-            ELSE CONCAT('***@', ELEMENT_AT(SPLIT(val, '@'), -1))
-        END
-        """
-    )
+    # Apply column masks only to columns actually present in Gold.
+    mask_targets = {
+      'fct_bookings': {'guest_email':'fn_mask_guest_email','guest_name':'fn_mask_guest_name','host_email':'fn_mask_host_email','host_name':'fn_mask_host_name'},
+      'fct_payments': {'payment_amount':'fn_mask_payment_amount'},
+    }
+    for table, cols in mask_targets.items():
+        full=f"{gold}.{table}"
+        if not spark.catalog.tableExists(full): continue
+        actual=set(spark.table(full).columns)
+        for col, fn in cols.items():
+            if col in actual:
+                spark.sql(f"ALTER MATERIALIZED VIEW {full} ALTER COLUMN {col} SET MASK {gov}.{fn}")
 
-    spark.sql(
-        f"""
-        CREATE OR REPLACE FUNCTION {gov}.fn_mask_phone(val STRING)
-        RETURNS STRING
-        RETURN CASE
-            WHEN val IS NULL THEN NULL
-            WHEN IS_ACCOUNT_GROUP_MEMBER('meridian_pii_readers') THEN val
-            ELSE CONCAT('***-***-', RIGHT(val, 4))
-        END
-        """
-    )
-
-    # 4. Governed tags applied if target tables already exist
-    tag_statements = [
-        (f"{gold}.fct_bookings", "ALTER TABLE {t} SET TAGS ('data_layer' = 'gold', 'domain' = 'bookings', 'sensitivity' = 'internal')"),
-        (f"{gold}.dim_property", "ALTER TABLE {t} SET TAGS ('data_layer' = 'gold', 'domain' = 'properties', 'sensitivity' = 'internal')"),
-        (f"{gold}.dim_city", "ALTER TABLE {t} SET TAGS ('data_layer' = 'gold', 'domain' = 'geography', 'sensitivity' = 'public')"),
+    # Classification tags; governed tag policies/allowed values are provisioned in UC governance UI.
+    tag_sql = [
+      (f"{gold}.fct_bookings", "'data_layer'='gold', 'sensitivity'='confidential', 'data_domain'='booking'"),
+      (f"{gold}.fct_payments", "'data_layer'='gold', 'sensitivity'='financial', 'data_domain'='payments'"),
+      (f"{gold}.dim_property", "'data_layer'='gold', 'sensitivity'='internal', 'data_domain'='property'"),
+      (f"{gold}.dim_city", "'data_layer'='gold', 'sensitivity'='public', 'data_domain'='geography'"),
     ]
-    for tbl, stmt in tag_statements:
-        if spark.catalog.tableExists(tbl):
-            spark.sql(stmt.format(t=tbl))
+    for full, tags in tag_sql:
+        if spark.catalog.tableExists(full):
+            spark.sql(f"ALTER MATERIALIZED VIEW {full} SET TAGS ({tags})")
+    # Apply sensitivity classification to the actual exposed columns.
+    column_tags = {
+      'fct_bookings': {
+        'guest_email': "'sensitivity'='confidential', 'pii_type'='contact'",
+        'guest_name': "'sensitivity'='confidential', 'pii_type'='identity'",
+        'host_email': "'sensitivity'='confidential', 'pii_type'='contact'",
+        'host_name': "'sensitivity'='confidential', 'pii_type'='identity'",
+      },
+      'fct_payments': {'payment_amount': "'sensitivity'='financial', 'pii_type'='financial'"},
+    }
+    for table, cols in column_tags.items():
+        full=f"{gold}.{table}"
+        if not spark.catalog.tableExists(full): continue
+        actual=set(spark.table(full).columns)
+        for col, tags in cols.items():
+            if col in actual:
+                spark.sql(f"ALTER MATERIALIZED VIEW {full} ALTER COLUMN {col} SET TAGS ({tags})")
 
-    # Apply column masks to silver.users if email/phone columns exist
-    # Materialized views use ALTER MATERIALIZED VIEW rather than ALTER TABLE.
-    users_tbl = f"{silver}.users"
-    if spark.catalog.tableExists(users_tbl):
-        cols = set(spark.table(users_tbl).columns)
-        for col_name, mask_fn in (("email", "fn_mask_email"), ("phone", "fn_mask_phone")):
-            if col_name in cols:
-                try:
-                    spark.sql(f"ALTER MATERIALIZED VIEW {users_tbl} ALTER COLUMN {col_name} SET MASK {gov}.{mask_fn}")
-                except Exception:
-                    spark.sql(f"ALTER TABLE {users_tbl} ALTER COLUMN {col_name} SET MASK {gov}.{mask_fn}")
+    for schema in (cfg.bronze_schema, cfg.silver_schema, cfg.gold_schema, cfg.gov_schema, cfg.ops_schema):
+        spark.sql(f"ALTER SCHEMA {cat}.{schema} SET TAGS ('data_layer'='{schema}')")
 
-    print(f"Governance setup complete for {catalog}.{cfg.gov_schema}.")
+    print(f"Governance setup completed for {cat}. Ensure governed tag policies and group memberships are configured in the UI.")
 
-
-if __name__ == "__main__":
-    spark = SparkSession.builder.getOrCreate()
-    env = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].strip() else None
-    setup_governance(spark, environment=env)
+if __name__ == '__main__':
+    spark=SparkSession.builder.getOrCreate()
+    env=sys.argv[1] if len(sys.argv)>1 else None
+    setup_governance(spark, env)
