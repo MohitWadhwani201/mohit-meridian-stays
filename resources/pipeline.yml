@@ -1,0 +1,21 @@
+resources:
+  pipelines:
+    meridian_lakeflow_pipeline:
+      name: meridian_stays_lakeflow_${var.environment}
+      tags:
+        env: ${var.environment}
+      catalog: ${var.catalog}
+      target: silver
+      serverless: true
+      continuous: false
+      configuration:
+        project.environment: ${var.environment}
+      libraries:
+        - notebook:
+            path: ../src/bronze/01_bronze_ingestion.ipynb
+        - notebook:
+            path: ../src/silver/01_silver_batch_processing.ipynb
+        - notebook:
+            path: ../src/silver/03_silver_properties_scd2.ipynb
+        - notebook:
+            path: ../src/gold/01_gold_star_schema.ipynb

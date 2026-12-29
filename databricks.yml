@@ -18,13 +18,14 @@ variables:
 
   trainee_number:
     description: Trainee identification number
-    default: "07"
+    default: "12"
 
   environment:
     description: Deployment environment
 
   warehouse_id:
     description: SQL warehouse ID, when required
+    default: ""
 
 targets:
 
@@ -33,28 +34,28 @@ targets:
     mode: development
 
     variables:
-      catalog: meridian_t07_dev
+      catalog: meridian_t12_dev
       environment: dev
 
     workspace:
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+      root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}
 
   test:
     mode: development
 
     variables:
-      catalog: meridian_t07_test
+      catalog: meridian_t12_test
       environment: test
 
     workspace:
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+      root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}
 
   prod:
     mode: production
 
     variables:
-      catalog: meridian_t07_prod
+      catalog: meridian_t12_prod
       environment: prod
 
     workspace:
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+      root_path: /Workspace/Shared/${workspace.current_user.short_name}/.bundle/${bundle.name}/${bundle.target}

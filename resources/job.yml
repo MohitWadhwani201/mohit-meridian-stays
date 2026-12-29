@@ -2,6 +2,8 @@ resources:
   jobs:
     meridian_end_to_end_job:
       name: meridian_stays_e2e_${var.environment}
+      tags:
+        env: ${var.environment}
       parameters:
         - name: environment
           default: ${var.environment}
@@ -13,7 +15,7 @@ resources:
       environments:
         - environment_key: default
           spec:
-            client: "1"
+            client: "2"
 
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
@@ -25,16 +27,30 @@ resources:
           environment_key: default
           spark_python_task:
             python_file: ../src/gov/governance_setup.py
+            parameters:
+              - "{{job.parameters.environment}}"
 
         - task_key: landing_simulator
           depends_on:
             - task_key: governance_setup
           notebook_task:
             notebook_path: ../src/landing/02_landing_simulator.ipynb
+            base_parameters:
+              environment: "{{job.parameters.environment}}"
+              batch_number: "{{job.parameters.batch_number}}"
+              rows_per_batch: "{{job.parameters.rows_per_batch}}"
+
+        - task_key: generate_property_changes
+          depends_on:
+            - task_key: landing_simulator
+          notebook_task:
+            notebook_path: ../src/bronze/generate_property_changes.ipynb
+            base_parameters:
+              environment: "{{job.parameters.environment}}"
 
         - task_key: lakeflow_pipeline
           depends_on:
-            - task_key: landing_simulator
+            - task_key: generate_property_changes
           pipeline_task:
             pipeline_id: ${resources.pipelines.meridian_lakeflow_pipeline.id}
             full_refresh: false
@@ -51,3 +67,5 @@ resources:
           environment_key: default
           spark_python_task:
             python_file: ../src/ops/quality_gate.py
+            parameters:
+              - "{{job.parameters.environment}}"
