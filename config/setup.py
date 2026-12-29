@@ -47,5 +47,6 @@ def setup_project(spark, environment=None):
 
     return config
 
-config = setup_project(spark)
+if __name__ == "__main__":
+    config = setup_project(spark)
 
