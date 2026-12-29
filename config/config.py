@@ -7,7 +7,7 @@ from dataclasses import dataclass
 # --------------------------------------------------
 
 PROJECT_NAME = "mohit_meridian_stays"
-TRAINEE_NUMBER = "07"
+TRAINEE_NUMBER = "12"
 
 SOURCE_CATALOG = "databricks_wanderbricks_dataset_dais_2025"
 SOURCE_SCHEMA = "wanderbricks"
@@ -15,9 +15,9 @@ SOURCE_SCHEMA = "wanderbricks"
 DEFAULT_ENVIRONMENT = "dev"
 
 ENVIRONMENT_CATALOGS = {
-    "dev": "meridian_t07_dev",
-    "test": "meridian_t07_test",
-    "prod": "meridian_t07_prod"
+    "dev": "meridian_t12_dev",
+    "test": "meridian_t12_test",
+    "prod": "meridian_t12_prod"
 }
 
 
