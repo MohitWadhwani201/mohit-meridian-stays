@@ -1,0 +1,53 @@
+resources:
+  jobs:
+    meridian_end_to_end_job:
+      name: meridian_stays_e2e_${var.environment}
+      parameters:
+        - name: environment
+          default: ${var.environment}
+        - name: batch_number
+          default: auto
+        - name: rows_per_batch
+          default: "3000"
+
+      environments:
+        - environment_key: default
+          spec:
+            client: "1"
+
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"
+        timezone_id: "UTC"
+        pause_status: PAUSED
+
+      tasks:
+        - task_key: governance_setup
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gov/governance_setup.py
+
+        - task_key: landing_simulator
+          depends_on:
+            - task_key: governance_setup
+          notebook_task:
+            notebook_path: ../src/landing/02_landing_simulator.ipynb
+
+        - task_key: lakeflow_pipeline
+          depends_on:
+            - task_key: landing_simulator
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.meridian_lakeflow_pipeline.id}
+            full_refresh: false
+
+        - task_key: metric_view
+          depends_on:
+            - task_key: lakeflow_pipeline
+          notebook_task:
+            notebook_path: ../src/gold/02_gold_metric_view.ipynb
+
+        - task_key: quality_gate
+          depends_on:
+            - task_key: metric_view
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/ops/quality_gate.py
