@@ -1,0 +1,11 @@
+resources:
+  dashboards:
+    meridian_stays_business_kpi:
+      display_name: "Meridian Stays - Business KPI Dashboard"
+
+      file_path: ../dashboards/meridian_stays_business_kpi_dashboard.lvdash.json
+
+      warehouse_id: ${var.warehouse_id}
+
+      dataset_catalog: ${var.catalog}
+      dataset_schema: gold

@@ -25,7 +25,7 @@ variables:
 
   warehouse_id:
     description: SQL warehouse ID, when required
-    default: ""
+    default: "c5265e24bb91459d"
   schedule_pause_status:
     description: PAUSED for dev/test, UNPAUSED only when explicitly enabled for prod
     default: PAUSED
