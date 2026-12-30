@@ -1,5 +1,17 @@
--- Typed parameters: :country (STRING), :from_date (DATE), :to_date (DATE)
-SELECT country, COUNT(DISTINCT booking_id) AS bookings, SUM(total_amount) AS gross_booking_value, SUM(stay_nights) AS nights, SUM(total_amount) / NULLIF(SUM(stay_nights),0) AS adr
-FROM meridian_t12_dev.gold.fct_bookings
-WHERE country = :country AND check_in >= :from_date AND check_in < :to_date
-GROUP BY country;
+-- Parameters:
+-- :country STRING
+-- :from_date DATE
+-- :to_date DATE
+
+SELECT
+    country,
+    city,
+    MEASURE(gross_booking_value) AS gross_booking_value,
+    MEASURE(nights) AS booked_nights,
+    MEASURE(average_daily_rate) AS average_daily_rate
+FROM gold.mv_booking_performance
+WHERE country = :country
+  AND booking_date >= :from_date
+  AND booking_date < :to_date
+GROUP BY country, city
+ORDER BY gross_booking_value DESC;
