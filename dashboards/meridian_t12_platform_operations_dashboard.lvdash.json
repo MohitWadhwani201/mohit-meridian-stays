@@ -1,0 +1,1771 @@
+{
+  "datasets": [
+    {
+      "name": "meridian_job_runs",
+      "displayName": "Meridian T12 Job Runs (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "WITH jobs_cur AS (\n  SELECT job_id, name\n  FROM system.lakeflow.jobs\n  WHERE LOWER(name) LIKE '%meridian%' AND delete_time IS NULL\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY change_time DESC) = 1\n), runs AS (\n  SELECT r.job_id, r.run_id,\n         MIN(r.period_start_time) AS period_start_time,\n         MAX(r.period_end_time) AS period_end_time,\n         MAX_BY(r.result_state, r.period_end_time) AS result_state,\n         MAX_BY(r.termination_code, r.period_end_time) AS termination_code\n  FROM system.lakeflow.job_run_timeline r\n  WHERE r.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY r.job_id, r.run_id\n)\nSELECT j.name AS job_name, runs.run_id, runs.period_start_time,\n       runs.result_state, runs.termination_code,\n       TIMESTAMPDIFF(SECOND, runs.period_start_time, runs.period_end_time) AS duration_sec\nFROM runs INNER JOIN jobs_cur j ON j.job_id = runs.job_id\nORDER BY runs.period_start_time DESC",
+        "dimensions": [
+          {
+            "name": "job_name",
+            "expr": "job_name"
+          },
+          {
+            "name": "run_id",
+            "expr": "run_id"
+          },
+          {
+            "name": "period_start_time",
+            "expr": "period_start_time"
+          },
+          {
+            "name": "result_state",
+            "expr": "result_state"
+          },
+          {
+            "name": "termination_code",
+            "expr": "termination_code"
+          },
+          {
+            "name": "duration_sec",
+            "expr": "duration_sec",
+            "comment": "Run wall-clock duration in seconds (start of first slice to end of last slice)"
+          }
+        ],
+        "measures": [
+          {
+            "name": "success_rate",
+            "expr": "SUM(CASE WHEN result_state = 'SUCCEEDED' THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(CASE WHEN result_state IS NOT NULL THEN 1 END), 0)",
+            "comment": "Share of completed runs that ended SUCCEEDED",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          },
+          {
+            "name": "completed_runs",
+            "expr": "COUNT(CASE WHEN result_state IS NOT NULL THEN 1 END)"
+          },
+          {
+            "name": "failed_runs",
+            "expr": "COUNT(CASE WHEN result_state IN ('FAILED', 'ERROR') THEN 1 END)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_latest_e2e_run",
+      "displayName": "Meridian Latest Job Run",
+      "config": {
+        "version": "1.1",
+        "source": "WITH jobs_cur AS (\n  SELECT job_id, name FROM system.lakeflow.jobs\n  WHERE LOWER(name) LIKE '%meridian%' AND delete_time IS NULL\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY change_time DESC) = 1\n), runs AS (\n  SELECT r.job_id, r.run_id, MIN(r.period_start_time) AS period_start_time,\n         MAX(r.period_end_time) AS period_end_time, MAX_BY(r.result_state, r.period_end_time) AS result_state\n  FROM system.lakeflow.job_run_timeline r\n  WHERE r.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY r.job_id, r.run_id\n)\nSELECT runs.result_state, runs.period_start_time, runs.run_id,\n       TIMESTAMPDIFF(SECOND, runs.period_start_time, runs.period_end_time) AS duration_sec\nFROM runs INNER JOIN jobs_cur j ON j.job_id = runs.job_id\nORDER BY runs.period_start_time DESC LIMIT 1",
+        "dimensions": [
+          {
+            "name": "result_state",
+            "expr": "result_state"
+          },
+          {
+            "name": "period_start_time",
+            "expr": "period_start_time"
+          },
+          {
+            "name": "run_id",
+            "expr": "run_id"
+          },
+          {
+            "name": "duration_sec",
+            "expr": "duration_sec"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_pipeline_updates",
+      "displayName": "Meridian T12 Pipeline Updates (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "WITH pipes_cur AS (\n  SELECT pipeline_id, name FROM system.lakeflow.pipelines\n  WHERE LOWER(name) LIKE '%meridian%' AND delete_time IS NULL\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY pipeline_id ORDER BY change_time DESC) = 1\n), updates AS (\n  SELECT p.pipeline_id, p.update_id, MAX_BY(p.result_state, p.period_end_time) AS result_state,\n         MIN(p.period_start_time) AS period_start_time, MAX(p.period_end_time) AS period_end_time\n  FROM system.lakeflow.pipeline_update_timeline p\n  WHERE p.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY p.pipeline_id, p.update_id\n)\nSELECT pc.name AS pipeline_name, u.result_state, u.period_start_time,\n       TIMESTAMPDIFF(SECOND, u.period_start_time, u.period_end_time) AS update_duration_sec\nFROM updates u INNER JOIN pipes_cur pc ON pc.pipeline_id = u.pipeline_id\nORDER BY u.period_start_time",
+        "dimensions": [
+          {
+            "name": "pipeline_name",
+            "expr": "pipeline_name"
+          },
+          {
+            "name": "result_state",
+            "expr": "result_state"
+          },
+          {
+            "name": "period_start_time",
+            "expr": "period_start_time"
+          },
+          {
+            "name": "update_duration_sec",
+            "expr": "update_duration_sec",
+            "comment": "Pipeline update wall-clock duration in seconds"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_quarantine_counts",
+      "displayName": "Meridian Failed Job Runs (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "WITH runs AS (\n  SELECT r.job_id, r.run_id, MAX_BY(r.result_state, r.period_end_time) AS result_state\n  FROM system.lakeflow.job_run_timeline r\n  WHERE r.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY r.job_id, r.run_id\n)\nSELECT 'Failed job runs (last 30 days)' AS bucket, COUNT(DISTINCT runs.run_id) AS record_count\nFROM runs INNER JOIN system.lakeflow.jobs j ON runs.job_id = j.job_id\nWHERE LOWER(j.name) LIKE '%meridian%'\n  AND runs.result_state IN ('FAILED', 'ERROR')",
+        "dimensions": [
+          {
+            "name": "bucket",
+            "expr": "bucket"
+          }
+        ],
+        "measures": [
+          {
+            "name": "total_records",
+            "expr": "SUM(record_count)",
+            "comment": "Number of failed job runs in the last 30 days"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_task_durations",
+      "displayName": "Meridian T12 Job Task Durations (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "WITH jobs_cur AS (\n  SELECT job_id, name FROM system.lakeflow.jobs\n  WHERE LOWER(name) LIKE '%meridian%' AND delete_time IS NULL\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY change_time DESC) = 1\n), task_runs AS (\n  SELECT t.job_id, t.run_id, t.task_key, MIN(t.period_start_time) AS task_start,\n         MAX(t.period_end_time) AS task_end\n  FROM system.lakeflow.job_task_run_timeline t\n  WHERE t.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY t.job_id, t.run_id, t.task_key\n)\nSELECT j.name AS job_name, tr.task_key,\n       AVG(TIMESTAMPDIFF(SECOND, tr.task_start, tr.task_end)) AS avg_duration_sec,\n       MAX(TIMESTAMPDIFF(SECOND, tr.task_start, tr.task_end)) AS max_duration_sec\nFROM task_runs tr INNER JOIN jobs_cur j ON j.job_id = tr.job_id\nGROUP BY j.name, tr.task_key",
+        "dimensions": [
+          {
+            "name": "job_name",
+            "expr": "job_name"
+          },
+          {
+            "name": "task_key",
+            "expr": "task_key"
+          },
+          {
+            "name": "avg_duration_sec",
+            "expr": "avg_duration_sec",
+            "comment": "Average task run duration in seconds across runs in the last 30 days"
+          },
+          {
+            "name": "max_duration_sec",
+            "expr": "max_duration_sec",
+            "comment": "Longest single task run duration in seconds in the last 30 days"
+          }
+        ],
+        "measures": [
+          {
+            "name": "total_task_runs",
+            "expr": "COUNT(1)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_silver_dq",
+      "displayName": "Meridian Pipeline Outcome Summary (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "WITH pipes_cur AS (\n  SELECT pipeline_id, name FROM system.lakeflow.pipelines\n  WHERE LOWER(name) LIKE '%meridian%' AND delete_time IS NULL\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY pipeline_id ORDER BY change_time DESC) = 1\n), updates AS (\n  SELECT p.pipeline_id, p.update_id, MAX_BY(p.result_state, p.period_end_time) AS result_state,\n         MIN(p.period_start_time) AS period_start_time, MAX(p.period_end_time) AS period_end_time\n  FROM system.lakeflow.pipeline_update_timeline p\n  WHERE p.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  GROUP BY p.pipeline_id, p.update_id\n)\nSELECT pc.name AS pipeline_name, u.result_state, u.period_start_time,\n       TIMESTAMPDIFF(SECOND, u.period_start_time, u.period_end_time) AS update_duration_sec\nFROM updates u INNER JOIN pipes_cur pc ON pc.pipeline_id = u.pipeline_id\nORDER BY u.period_start_time",
+        "dimensions": [
+          {
+            "name": "pipeline_name",
+            "expr": "pipeline_name"
+          },
+          {
+            "name": "result_state",
+            "expr": "result_state"
+          },
+          {
+            "name": "period_start_time",
+            "expr": "period_start_time"
+          },
+          {
+            "name": "update_duration_sec",
+            "expr": "update_duration_sec"
+          }
+        ],
+        "measures": [
+          {
+            "name": "update_count",
+            "expr": "COUNT(1)"
+          },
+          {
+            "name": "failed_updates",
+            "expr": "SUM(CASE WHEN result_state = 'FAILED' THEN 1 ELSE 0 END)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_query_by_statement",
+      "displayName": "Meridian SQL Usage by Statement Type (30d)",
+      "config": {
+        "dimensions": [
+          {
+            "expr": "statement_type",
+            "name": "statement_type"
+          }
+        ],
+        "measures": [
+          {
+            "expr": "SUM(query_count)",
+            "name": "query_count"
+          },
+          {
+            "comment": "Total SQL warehouse execution time in seconds",
+            "expr": "SUM(total_execution_sec)",
+            "format": {
+              "decimalPlaces": {
+                "places": 1.0,
+                "type": "max"
+              },
+              "type": "number"
+            },
+            "name": "total_execution_sec"
+          }
+        ],
+        "source": "SELECT statement_type, COUNT(*) AS query_count,\n       SUM(total_duration_ms) / 1000.0 AS total_execution_sec\nFROM system.query.history\nWHERE start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  AND statement_type NOT IN ('SHOW','DESCRIBE','USE')\nGROUP BY statement_type",
+        "version": "1.1"
+      }
+    },
+    {
+      "name": "meridian_compute_usage",
+      "displayName": "Meridian Pipeline Activity (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "SELECT p.name AS pipeline_name, DATE(u.period_start_time) AS usage_date\nFROM system.lakeflow.pipeline_update_timeline u\nJOIN system.lakeflow.pipelines p ON u.pipeline_id = p.pipeline_id\nWHERE LOWER(p.name) LIKE '%meridian%'\n  AND u.period_start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS",
+        "dimensions": [
+          {
+            "name": "pipeline_name",
+            "expr": "pipeline_name"
+          },
+          {
+            "name": "usage_date",
+            "expr": "usage_date"
+          }
+        ],
+        "measures": [
+          {
+            "name": "total_updates",
+            "expr": "COUNT(1)",
+            "comment": "Pipeline updates observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_gold_lineage",
+      "displayName": "Meridian T12 Gold Layer Lineage (30d)",
+      "config": {
+        "version": "1.1",
+        "source": "SELECT source_table_full_name, target_table_full_name, entity_type,\n       MAX(event_time) AS last_seen_utc\nFROM system.access.table_lineage\nWHERE target_table_full_name LIKE '%meridian%.gold.%'\n  AND source_table_full_name IS NOT NULL\n  AND event_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\nGROUP BY source_table_full_name, target_table_full_name, entity_type\nORDER BY target_table_full_name, source_table_full_name",
+        "dimensions": [
+          {
+            "name": "source_table_full_name",
+            "expr": "source_table_full_name"
+          },
+          {
+            "name": "target_table_full_name",
+            "expr": "target_table_full_name"
+          },
+          {
+            "name": "entity_type",
+            "expr": "entity_type"
+          },
+          {
+            "name": "last_seen_utc",
+            "expr": "last_seen_utc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "meridian_slow_queries",
+      "displayName": "Meridian Slowest SQL Queries (30d)",
+      "config": {
+        "dimensions": [
+          {
+            "expr": "statement_id",
+            "name": "statement_id"
+          },
+          {
+            "expr": "start_time",
+            "name": "start_time"
+          },
+          {
+            "expr": "executed_by",
+            "name": "executed_by"
+          },
+          {
+            "expr": "execution_status",
+            "name": "execution_status"
+          },
+          {
+            "expr": "duration_sec",
+            "name": "duration_sec"
+          },
+          {
+            "expr": "produced_rows",
+            "name": "produced_rows"
+          },
+          {
+            "expr": "query_preview",
+            "name": "query_preview"
+          }
+        ],
+        "source": "SELECT statement_id, start_time, executed_by, execution_status,\n       ROUND(total_duration_ms / 1000.0, 2) AS duration_sec,\n       produced_rows, LEFT(statement_text, 120) AS query_preview\nFROM system.query.history\nWHERE start_time >= CURRENT_TIMESTAMP() - INTERVAL 30 DAYS\n  AND statement_type NOT IN ('DESCRIBE','SHOW','USE')\n  AND total_duration_ms >= 1000\nORDER BY total_duration_ms DESC LIMIT 15",
+        "version": "1.1"
+      }
+    },
+    {
+      "name": "meridian_quarantine_records",
+      "displayName": "Meridian Quarantined Records",
+      "catalog": "meridian_t12_dev",
+      "schema": "default",
+      "config": {
+        "source": "SELECT\r\n  `_quarantine_reason` AS quarantine_reason,\r\n  `_source_table` AS source_table,\r\n  `_batch_id` AS batch_id,\r\n  `_quarantined_at` AS quarantined_at\r\nFROM IDENTIFIER(`catalog_name` || '.ops.silver_quarantine')",
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all",
+            "displayName": "Count"
+          }
+        ],
+        "version": "1.1",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "catalog_name",
+            "dataType": "STRING",
+            "default": "'meridian_t12_dev'"
+          }
+        ]
+      }
+    }
+  ],
+  "pages": [
+    {
+      "name": "meridian_t12_run_health",
+      "displayName": "Pipeline & Job Health",
+      "layout": [
+        {
+          "widget": {
+            "name": "page_intro",
+            "spec": {
+              "version": 1,
+              "widgetType": "text",
+              "encodings": {
+                "text": {
+                  "fields": [],
+                  "lines": [
+                    "**Meridian Stays — Platform Operations** | Rolling 30-day operational view of Meridian Stays jobs and pipelines. Run history includes every terminal state — SUCCEEDED, FAILED/ERROR and CANCELED — so successes and failures both stay visible.",
+                    "- **Latest Job Run** — most recent run state, timestamp and duration.",
+                    "- **Job Success Rate** — SUCCEEDED share of job runs; FAILED and ERROR both count as failures.",
+                    "- **Recent Job Runs** — run IDs, result states, termination codes and durations.",
+                    "- **Job Run Status Mix** — SUCCEEDED / ERROR / CANCELED share of runs, color-coded.",
+                    "- **Task Performance** — average and maximum task duration by task key.",
+                    "- **Pipeline Updates** — outcomes by pipeline, wall-clock duration trends, and status (COMPLETED / FAILED / CANCELED) breakdowns.",
+                    "- **Failed Runs** — failed job-run count (FAILED and ERROR) over the rolling 30-day window."
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "slowest_job_tasks",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_task_durations",
+                  "fields": [
+                    {
+                      "name": "avg(avg_duration_sec)",
+                      "expression": "AVG(`avg_duration_sec`)"
+                    },
+                    {
+                      "name": "max(max_duration_sec)",
+                      "expression": "MAX(`max_duration_sec`)"
+                    },
+                    {
+                      "name": "task_key",
+                      "expression": "`task_key`"
+                    }
+                  ],
+                  "disaggregated": false,
+                  "orders": [
+                    {
+                      "direction": "DESC",
+                      "expression": "AVG(`avg_duration_sec`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "x": {
+                  "axis": {
+                    "title": "Seconds"
+                  },
+                  "fields": [
+                    {
+                      "displayName": "Avg duration (sec)",
+                      "fieldName": "avg(avg_duration_sec)"
+                    },
+                    {
+                      "displayName": "Max duration (sec)",
+                      "fieldName": "max(max_duration_sec)"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "displayName": "Task",
+                  "fieldName": "task_key",
+                  "scale": {
+                    "sort": {
+                      "by": "measure-reversed",
+                      "measure": {
+                        "fieldName": "avg(avg_duration_sec)"
+                      }
+                    },
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slowest Job Tasks — Average & Maximum Duration"
+              },
+              "mark": {
+                "layout": "group"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 27,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "latest_e2e_run",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_latest_e2e_run",
+                  "fields": [
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "period_start_time",
+                      "expression": "`period_start_time`"
+                    },
+                    {
+                      "name": "duration_sec",
+                      "expression": "`duration_sec`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "result_state"
+                  },
+                  {
+                    "fieldName": "period_start_time"
+                  },
+                  {
+                    "fieldName": "duration_sec"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Latest Meridian Job Run"
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 4,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "pipeline_update_duration",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_pipeline_updates",
+                  "fields": [
+                    {
+                      "name": "pipeline_name",
+                      "expression": "`pipeline_name`"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "$update_time_levels",
+                      "variable": "update_time_levels"
+                    },
+                    {
+                      "name": "sum(update_duration_sec)",
+                      "expression": "SUM(`update_duration_sec`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "color": {
+                  "fieldName": "pipeline_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "extra": [
+                  {
+                    "displayName": "Result state",
+                    "fieldName": "result_state"
+                  }
+                ],
+                "x": {
+                  "displayName": "Update start",
+                  "fieldName": "$update_time_levels",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Seconds"
+                  },
+                  "displayName": "Update duration (sec)",
+                  "fieldName": "sum(update_duration_sec)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline Update Duration Trend"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            },
+            "variables": [
+              {
+                "multiLevelDate": {
+                  "field": "period_start_time",
+                  "levels": [
+                    {
+                      "level": "monthly"
+                    },
+                    {
+                      "level": "weekly"
+                    },
+                    {
+                      "default": true,
+                      "level": "daily"
+                    }
+                  ]
+                },
+                "name": "update_time_levels"
+              }
+            ]
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "job_success_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_job_runs",
+                  "fields": [
+                    {
+                      "name": "measure(success_rate)",
+                      "expression": "MEASURE(`success_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(success_rate)",
+                  "rowNumber": 0
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Job Success Rate (30 Days)"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 3,
+            "width": 4,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_held_records",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_counts",
+                  "fields": [
+                    {
+                      "name": "measure(total_records)",
+                      "expression": "MEASURE(`total_records`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(total_records)",
+                  "rowNumber": 0
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Failed Job Runs (30 Days)"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 3,
+            "width": 4,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "recent_job_runs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_job_runs",
+                  "fields": [
+                    {
+                      "name": "job_name",
+                      "expression": "`job_name`"
+                    },
+                    {
+                      "name": "run_id",
+                      "expression": "`run_id`"
+                    },
+                    {
+                      "name": "period_start_time",
+                      "expression": "`period_start_time`"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "termination_code",
+                      "expression": "`termination_code`"
+                    },
+                    {
+                      "name": "duration_sec",
+                      "expression": "`duration_sec`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "job_name"
+                  },
+                  {
+                    "fieldName": "run_id"
+                  },
+                  {
+                    "fieldName": "period_start_time"
+                  },
+                  {
+                    "fieldName": "result_state"
+                  },
+                  {
+                    "fieldName": "termination_code"
+                  },
+                  {
+                    "fieldName": "duration_sec"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Recent Job Runs & Failure Audit"
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 19,
+            "width": 7,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "silver_dq_detail",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_silver_dq",
+                  "fields": [
+                    {
+                      "name": "pipeline_name",
+                      "expression": "`pipeline_name`"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "period_start_time",
+                      "expression": "`period_start_time`"
+                    },
+                    {
+                      "name": "update_duration_sec",
+                      "expression": "`update_duration_sec`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "pipeline_name"
+                  },
+                  {
+                    "fieldName": "result_state"
+                  },
+                  {
+                    "fieldName": "period_start_time"
+                  },
+                  {
+                    "fieldName": "update_duration_sec"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline Update Detail"
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 35,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "job_runs_by_status",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_job_runs",
+                  "fields": [
+                    {
+                      "name": "count(run_id)",
+                      "expression": "COUNT(`run_id`)"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Job Run Status Mix (30 Days)"
+              },
+              "version": 3,
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "count(run_id)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Runs"
+                },
+                "color": {
+                  "fieldName": "result_state",
+                  "displayName": "result_state",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 19,
+            "width": 5,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "pipeline_updates_by_status",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_silver_dq",
+                  "fields": [
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "pipeline_name",
+                      "expression": "`pipeline_name`"
+                    },
+                    {
+                      "name": "measure(update_count)",
+                      "expression": "MEASURE(`update_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline Updates by Status (30 Days)"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "pipeline_name",
+                  "displayName": "pipeline_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(update_count)",
+                  "displayName": "update_count",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "result_state",
+                  "displayName": "result_state",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "total_job_runs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_job_runs",
+                  "fields": [
+                    {
+                      "name": "measure(completed_runs)",
+                      "expression": "MEASURE(`completed_runs`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Total Job Runs (30 Days)"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(completed_runs)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 4,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "total_pipeline_updates",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_silver_dq",
+                  "fields": [
+                    {
+                      "name": "measure(update_count)",
+                      "expression": "MEASURE(`update_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Pipeline Updates (30 Days)",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(update_count)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 7,
+            "width": 4,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "failed_pipeline_updates",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_silver_dq",
+                  "fields": [
+                    {
+                      "name": "measure(failed_updates)",
+                      "expression": "MEASURE(`failed_updates`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Failed Pipeline Updates (30 Days)"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(failed_updates)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 7,
+            "width": 4,
+            "height": 4
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "meridian_t12_sql_usage_lineage",
+      "displayName": "SQL, Usage & Lineage",
+      "layout": [
+        {
+          "widget": {
+            "name": "slowest_queries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_slow_queries",
+                  "fields": [
+                    {
+                      "name": "statement_id",
+                      "expression": "`statement_id`"
+                    },
+                    {
+                      "name": "start_time",
+                      "expression": "`start_time`"
+                    },
+                    {
+                      "name": "executed_by",
+                      "expression": "`executed_by`"
+                    },
+                    {
+                      "name": "execution_status",
+                      "expression": "`execution_status`"
+                    },
+                    {
+                      "name": "duration_sec",
+                      "expression": "`duration_sec`"
+                    },
+                    {
+                      "name": "produced_rows",
+                      "expression": "`produced_rows`"
+                    },
+                    {
+                      "name": "query_preview",
+                      "expression": "`query_preview`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "statement_id"
+                  },
+                  {
+                    "fieldName": "start_time"
+                  },
+                  {
+                    "fieldName": "executed_by"
+                  },
+                  {
+                    "fieldName": "execution_status"
+                  },
+                  {
+                    "fieldName": "duration_sec"
+                  },
+                  {
+                    "fieldName": "produced_rows"
+                  },
+                  {
+                    "fieldName": "query_preview"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top 15 Slowest SQL Queries (30 Days)"
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 7,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "compute_consumption",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_compute_usage",
+                  "fields": [
+                    {
+                      "name": "pipeline_name",
+                      "expression": "`pipeline_name`"
+                    },
+                    {
+                      "name": "usage_date",
+                      "expression": "`usage_date`"
+                    },
+                    {
+                      "name": "measure(total_updates)",
+                      "expression": "MEASURE(`total_updates`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "color": {
+                  "fieldName": "pipeline_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "displayName": "Activity date",
+                  "fieldName": "usage_date",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Updates"
+                  },
+                  "displayName": "Pipeline updates",
+                  "fieldName": "measure(total_updates)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline Update Activity"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "gold_lineage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_gold_lineage",
+                  "fields": [
+                    {
+                      "name": "source_table_full_name",
+                      "expression": "`source_table_full_name`"
+                    },
+                    {
+                      "name": "target_table_full_name",
+                      "expression": "`target_table_full_name`"
+                    },
+                    {
+                      "name": "entity_type",
+                      "expression": "`entity_type`"
+                    },
+                    {
+                      "name": "last_seen_utc",
+                      "expression": "`last_seen_utc`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "source_table_full_name"
+                  },
+                  {
+                    "fieldName": "target_table_full_name"
+                  },
+                  {
+                    "fieldName": "entity_type"
+                  },
+                  {
+                    "fieldName": "last_seen_utc"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Gold Layer Upstream Lineage"
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 8,
+            "width": 5,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "sql_usage_by_statement",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_query_by_statement",
+                  "fields": [
+                    {
+                      "name": "statement_type",
+                      "expression": "`statement_type`"
+                    },
+                    {
+                      "name": "measure(total_execution_sec)",
+                      "expression": "MEASURE(`total_execution_sec`)"
+                    },
+                    {
+                      "name": "measure(query_count)",
+                      "expression": "MEASURE(`query_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "x": {
+                  "displayName": "Statement type",
+                  "fieldName": "statement_type",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "primary": {
+                    "fields": [
+                      {
+                        "displayName": "Execution seconds",
+                        "fieldName": "measure(total_execution_sec)"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  },
+                  "secondary": {
+                    "axis": {
+                      "title": "Query count"
+                    },
+                    "fields": [
+                      {
+                        "displayName": "Query count",
+                        "fieldName": "measure(query_count)"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "SQL Usage by Statement Type (30 Days)"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "meridian_t12_quarantine",
+      "displayName": "Quarantine & Data Quality",
+      "layout": [
+        {
+          "widget": {
+            "name": "quarantine_intro",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "### Quarantine & Data Quality",
+                    "",
+                    "Records rejected by the Meridian Stays silver layer and quarantined in `ops.silver_quarantine`, with the reason each record was held.",
+                    "",
+                    "- **Catalog parameter (top of the dashboard)** — pick `meridian_t12_dev` or `meridian_t12_test`; every widget on this page updates together.",
+                    "- **Quarantined Records** — total quarantined records in the selected environment.",
+                    "- **Distinct Reasons** — number of distinct quarantine reasons in use.",
+                    "- **Records by Reason / by Source Table** — where and why records are being held.",
+                    "- **Quarantined Records Detail** — reason, source table, batch and timestamp per record."
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_total",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_records",
+                  "fields": [
+                    {
+                      "name": "measure(count)",
+                      "expression": "MEASURE(`count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Quarantined Records",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(count)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_reasons",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_records",
+                  "fields": [
+                    {
+                      "name": "countdistinct(quarantine_reason)",
+                      "expression": "COUNT(DISTINCT `quarantine_reason`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Distinct Quarantine Reasons"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "countdistinct(quarantine_reason)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 3,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_by_reason",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_records",
+                  "fields": [
+                    {
+                      "name": "quarantine_reason",
+                      "expression": "`quarantine_reason`"
+                    },
+                    {
+                      "name": "measure(count)",
+                      "expression": "MEASURE(`count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Quarantined Records by Reason",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "quarantine_reason",
+                  "displayName": "quarantine_reason",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(count)",
+                  "displayName": "Records",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "quarantine_reason",
+                  "displayName": "quarantine_reason",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_by_source",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_records",
+                  "fields": [
+                    {
+                      "name": "source_table",
+                      "expression": "`source_table`"
+                    },
+                    {
+                      "name": "measure(count)",
+                      "expression": "MEASURE(`count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Quarantined Records by Source Table",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "source_table",
+                  "displayName": "source_table",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(count)",
+                  "displayName": "Records",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "source_table",
+                  "displayName": "source_table",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 6,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "quarantine_detail",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "meridian_quarantine_records",
+                  "fields": [
+                    {
+                      "name": "quarantine_reason",
+                      "expression": "`quarantine_reason`"
+                    },
+                    {
+                      "name": "source_table",
+                      "expression": "`source_table`"
+                    },
+                    {
+                      "name": "batch_id",
+                      "expression": "`batch_id`"
+                    },
+                    {
+                      "name": "quarantined_at",
+                      "expression": "`quarantined_at`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Quarantined Records Detail"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "quarantine_reason"
+                  },
+                  {
+                    "fieldName": "source_table"
+                  },
+                  {
+                    "fieldName": "batch_id"
+                  },
+                  {
+                    "fieldName": "quarantined_at"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
