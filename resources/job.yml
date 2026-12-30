@@ -74,8 +74,8 @@ resources:
           notebook_task:
             notebook_path: ../src/gold/vdp_revenue_by_property_type_month.designer.ipynb
             base_parameters:
+              catalog_name : "meridian_t12_${var.environment}"
               environment: "{{job.parameters.environment}}"
-              catalog_name: "meridian_t12_${var.environment}"
               top_destination_count: "10"
               min_nights: "1"
         - task_key: governance_setup
