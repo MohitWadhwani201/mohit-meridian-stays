@@ -72,9 +72,10 @@ resources:
           depends_on:
             - task_key: pipeline_update_seq_003
           notebook_task:
-            notebook_path: ../src/gold/vdp_city_booking_summary_${var.environment}.designer.ipynb
+            notebook_path: ../src/gold/vdp_revenue_by_property_type_month.designer.ipynb
             base_parameters:
               environment: "{{job.parameters.environment}}"
+              catalog_name: "meridian_t12_${var.environment}"
               top_destination_count: "10"
               min_nights: "1"
         - task_key: governance_setup
