@@ -76,6 +76,7 @@ resources:
             base_parameters:
               environment: "{{job.parameters.environment}}"
               top_destination_count: "10"
+              min_nights: "1"
         - task_key: governance_setup
           depends_on:
             - task_key: visual_data_prep
