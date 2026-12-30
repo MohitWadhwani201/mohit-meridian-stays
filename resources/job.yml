@@ -72,7 +72,7 @@ resources:
           depends_on:
             - task_key: pipeline_update_seq_003
           notebook_task:
-            notebook_path: ../src/gold/04_vdp_revenue_property_type_month.ipynb
+            notebook_path: ../src/gold/vdp_city_booking_summary_${var.environment}.designer.ipynb
             base_parameters:
               environment: "{{job.parameters.environment}}"
               top_destination_count: "10"
